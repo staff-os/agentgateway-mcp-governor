@@ -1,0 +1,17 @@
+# build output
+target/
+
+# runtime output (audit log written by tests and local runs)
+logs/
+
+# signing keys and other secrets
+secrets/
+*.jwk
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/

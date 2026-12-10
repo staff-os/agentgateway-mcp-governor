@@ -1,0 +1,22 @@
+# Several tools in one file.
+tools:
+  - target: crm
+    upstream_name: searchCustomers
+    status: approved
+    owner: crm-platform
+    risk: low
+    description: |
+      按关键字（客户名称、编号或联系人）搜索客户，最多返回 limit 条（默认 10，最大 50）。
+      结果不包含身份证号和银行账号。
+    pinned_hash: "sha256:dbc6cb4041313a9b5c0c85488ae6127a74b0eb0dcc05a4d5b4b023bbcf2444e4"
+    arg_rules:
+      limit:
+        min: 1
+        max: 50
+
+  # Still under review: hidden from tools/list and refused on tools/call.
+  - target: crm
+    upstream_name: exportAllCustomers
+    status: draft
+    owner: crm-platform
+    risk: high

@@ -1,0 +1,35 @@
+{
+  "tools": [
+    {
+      "name": "getOrderSummary",
+      "description": "Get order",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_no": {"type": "string"},
+          "company_id": {"type": "string"}
+        },
+        "required": ["order_no"]
+      }
+    },
+    {
+      "name": "voidInvoice",
+      "description": "Void invoice",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_no": {"type": "string"},
+          "reason": {"type": "string"},
+          "idempotency_key": {"type": "string"}
+        },
+        "required": ["invoice_no", "reason", "idempotency_key"]
+      },
+      "annotations": {"destructiveHint": true}
+    },
+    {
+      "name": "debugDump",
+      "description": "Dump internal state",
+      "inputSchema": {"type": "object", "properties": {}}
+    }
+  ]
+}

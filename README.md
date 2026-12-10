@@ -1,0 +1,144 @@
+# mcp-governor
+
+agentgateway 的 **ExtMcp 策略服务**（Java 21），实现《基于 agentgateway 二次开发的设计：把生产系统安全地开放给 Agent》第 4.2 节里的 governor：
+
+| 模块 | 挂在哪个阶段 | 做什么 |
+|---|---|---|
+| `catalog` 目录治理 | `tools/list` 响应、`tools/call` 请求 | 白名单（未登记、非 approved 的工具隐藏且拒绝调用）、用评审过的描述/标题/注解覆盖、别名、**定义哈希锁定**（防 rug pull）、给需审批的工具注入 `approval_id` 参数 |
+| `authz` 授权与审批 | `tools/call` 请求 | 按用户/组授权、声明式参数校验、**数据范围约束**（把参数强制成调用者的组织等属性）、可选 OPA；高风险工具走**异步审批**（拒绝→审批→带单号重试，单号一次性、绑定用户+工具+参数） |
+| 身份断言 | `tools/call` 请求 | 用 ES256 签一个 60 秒的 JWT，通过 `header_mutation` 加到发往适配层的请求上（`aud`=target、`sub`=用户、`tool`、`args_sha256`、`approval_id`），适配层用 `/.well-known/jwks.json` 验签 |
+| `dlp` 脱敏 | `tools/call` 响应 | 身份证（含校验位）、银行卡（Luhn）、手机号、邮箱、密钥等模式脱敏；按注册表 `output_fields` 的敏感级别和调用者的 clearance 做字段级脱敏 |
+| 审计 | 全部 | 每个决策一行 JSON（`logs/audit.jsonl`），带网关传来的 `trace_id`，可与 agentgateway 访问日志关联 |
+
+协议文件 `src/main/proto/ext_mcp.proto` 复制自 agentgateway `crates/protos/proto/ext_mcp.proto`（`main@bfcb7f6`），只加了 Java 的 `option`。
+
+## 构建与运行
+
+需要 JDK 21 和 Maven 3.9+（protoc 和 gRPC 插件由 Maven 自动下载）。
+
+```powershell
+mvn -q package
+```
+
+```powershell
+$env:GOVERNOR_ADMIN_TOKEN = "change-me"; java -jar target/mcp-governor-0.1.0-SNAPSHOT.jar serve examples/governor.yaml
+```
+
+| 端口 | 用途 |
+|---|---|
+| 9001 | gRPC：`agentgateway.dev.ext_mcp.ExtMcp`，以及标准 gRPC health |
+| 9090 | HTTP：`/healthz`、`/metrics`、`/.well-known/jwks.json`、管理接口 |
+
+其他子命令：
+
+```powershell
+java -jar target/mcp-governor-0.1.0-SNAPSHOT.jar hash erp examples/upstream/erp-tools.json
+```
+
+```powershell
+java -jar target/mcp-governor-0.1.0-SNAPSHOT.jar gen-key > secrets/governor-signing.jwk
+```
+
+`hash` 给 CI 用：连预发环境的适配层拉一次 `tools/list`，算出每个工具的 `pinned_hash`，经评审后写进注册表。
+
+## 接入 agentgateway
+
+见 [examples/agentgateway-config.yaml](examples/agentgateway-config.yaml)。要点：
+
+```yaml
+mcpGuardrails:
+  processors:
+  - kind: remote
+    host: mcp-governor.internal:9001
+    failureMode: failClosed            # governor 不可用时宁可停服
+    methods: {"tools/list": response, "tools/call": full}
+    metadata:                           # 身份只从这里来，不信任客户端请求头
+      user: 'jwt.sub'
+      groups: 'jwt.groups'
+      client: 'jwt.azp'
+      org: 'jwt.org'                    # 注册表 constraints 引用的属性
+      tool: 'mcp.tool.name'             # 响应阶段字段级脱敏需要
+    requestHeaders: {allowed: ["traceparent"]}
+```
+
+- **`prefixMode` 不能是 `never`**：别名依赖网关按 `_` 拆前缀、不去上游查名字。
+- **`mcpAuthorization` 只写 target 级规则**：用了别名后，网关在 `tools/list` 上用原名、在 `tools/call` 上用别名做 RBAC，工具级授权放在注册表里。
+- 也可以挂成多个处理器，用 `metadata.modules: "'catalog'"` / `"'authz'"` / `"'dlp'"` 选择模块，分别设置 `failureMode`。
+
+## 工具注册表
+
+每个工具一个 YAML（或一个文件里放 `tools:` 列表），放在 `registry_dir` 下，**修改后自动热加载**；加载失败时保留旧版本，`governor_registry_synchronized` 指标变成 0。名为 `evals` 的目录会被跳过，评测用例可以放在旁边。示例见 [examples/registry](examples/registry)。
+
+```yaml
+target: erp                       # agentgateway target 名
+upstream_name: voidInvoice        # 适配层里的原名
+alias: void_invoice               # 对外名，客户端看到 erp_void_invoice
+status: approved                  # draft | approved | deprecated
+owner: finance-platform
+risk: high                        # low | medium | high
+approval: {required: true, approvers: ["group:finance-leads"], ttl: 30m}
+title: 作废发票
+description: |                    # 覆盖上游描述，写给模型看
+  ...
+annotations: {destructiveHint: true}
+pinned_hash: "sha256:..."         # mcp-governor hash 算出
+access: {groups: [finance]}       # 空 = 所有已认证用户
+constraints: {company_id: org}    # 参数 company_id 强制等于调用者的 org 属性
+arg_rules:
+  invoice_no: {required: true, pattern: "^INV-\\d{6}$", message: "..."}
+  amount: {min: 0, max: 100000}
+output_fields: {customer_tax_id: confidential}   # public | internal | confidential | secret
+```
+
+## 审批
+
+1. Agent 第一次调用高风险工具 → governor 创建审批单并通知审批人（`log` 或 `webhook`），返回 `isError: true` 的工具结果：“已提交审批，审批单号 AP-XXXX……审批通过后加上 approval_id 重新调用”。重复调用会复用同一张待审批的单子。
+2. IM 机器人或工单系统认证审批人后，调用管理接口：
+
+   ```powershell
+   Invoke-RestMethod -Method Post -Uri http://localhost:9090/approvals/AP-XXXX/approve -Headers @{Authorization = "Bearer $env:GOVERNOR_ADMIN_TOKEN"} -ContentType application/json -Body '{"approver":"carol","approver_groups":["finance-leads"],"comment":"ok"}'
+   ```
+
+3. Agent 带 `approval_id` 重试 → governor 校验“已批准、未过期、未使用、用户/工具/参数完全一致”，原子地标记为已使用，**去掉 `approval_id`** 后转发。
+
+默认不允许自己批自己（`allow_self_approval`）。审批在网关的 `mcpAuthorization` **之前**执行，所以 governor 先做完授权再发起审批，不会出现“批了也执行不了”的单子。
+
+管理接口（需要 `Authorization: Bearer <GOVERNOR_ADMIN_TOKEN>`；没有设置 token 时返回 503）：
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /approvals` | 待审批列表 |
+| `GET /approvals/{id}` | 单个审批单 |
+| `POST /approvals/{id}/approve`、`/reject` | 审批，body：`approver`、`approver_groups`、`comment` |
+| `POST /admin/reload` | 立即重新加载注册表 |
+| `GET /admin/drift` | 每个工具的锁定哈希与最近一次观察到的哈希（`ok` / `drift` / `unpinned` / `not_seen`） |
+
+## 多副本部署
+
+`approval.store: redis` 时，审批单（Lua 脚本保证状态迁移原子）和观察到的定义哈希都放在 Redis，副本之间共享；同时必须用 `signer.jwk_file` 配置**同一把签名密钥**，否则适配层验签会失败。
+
+## 已知限制与待实测
+
+| 项 | 说明 |
+|---|---|
+| 字段级脱敏要知道工具名 | ExtMcp 的响应消息里没有工具名，依赖网关 `metadata` 里的 `tool: 'mcp.tool.name'`。请求阶段 CEL 能否在响应钩子里拿到它需要实测；拿不到时只做模式脱敏 |
+| 网关超时 | ExtMcp 调用默认 10 秒；`policies.http.requestTimeout` 能否覆盖需要实测。governor 的目标延迟是 P99 < 50 ms |
+| JSON-RPC 错误不经过响应钩子 | 适配层的错误信息不会被脱敏，适配层自己要保证干净 |
+| stdio 上游 | `header_mutation` 对 stdio 无效，身份断言到不了；适配层请用 Streamable HTTP |
+| 列表缓存 | 网关缓存的是策略执行前的列表页，所以每次 `tools/list` 仍会调用 governor |
+| Windows 启动报 `Unable to establish loopback connection` | JDK 的 NIO 在临时目录建 Unix 域套接字，`TEMP` 路径太长或受限时会失败（与本项目代码无关）。加 `-Djdk.net.unixdomain.tmpdir=C:\短路径` 即可 |
+
+## 代码结构
+
+```
+src/main/java/io/mcpgovernor/
+  Main.java, Governor.java        入口、组件装配
+  grpc/ExtMcpService.java         ExtMcp 实现：请求/响应两个阶段的编排
+  catalog/                        目录治理、工具名前缀处理、定义哈希、漂移跟踪（内存/Redis）
+  authz/                          注册表 PDP、OPA PDP、组合
+  approval/                       审批服务、存储（内存/Redis）、通知（日志/Webhook）
+  identity/                       身份、Struct 转换、JWT 断言签名
+  dlp/                            脱敏
+  registry/                       注册表加载、校验、热加载
+  audit/ metrics/ admin/ config/ json/
+```

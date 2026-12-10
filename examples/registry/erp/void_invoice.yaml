@@ -1,0 +1,32 @@
+# High-risk write tool: needs a second person's approval, single use, bound to the exact arguments.
+target: erp
+upstream_name: voidInvoice
+alias: void_invoice
+status: approved
+owner: finance-platform
+risk: high
+approval:
+  required: true
+  approvers: ["group:finance-leads"]
+  ttl: 30m
+title: 作废发票
+description: |
+  作废一张尚未付款的发票。只能作废本人所在公司的发票。
+  已付款的发票不能作废，请改用 create_credit_note。
+  需要人工审批：第一次调用会返回审批单号，审批通过后带 approval_id 原样重试。
+annotations:
+  destructiveHint: true
+  idempotentHint: true
+pinned_hash: "sha256:d3e4806e6e385caf81d973d9230e9f4125a179cd7579fce03c15cd138cdf58bb"
+access:
+  groups: [finance]
+arg_rules:
+  invoice_no:
+    required: true
+    pattern: "^INV-\\d{6}$"
+  reason:
+    required: true
+    max_length: 200
+  idempotency_key:
+    required: true
+evals: evals/void_invoice.yaml

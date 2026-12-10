@@ -1,0 +1,7 @@
+# Evaluation cases live next to the registry; the loader skips any directory named "evals".
+# Format is up to your eval harness. Example:
+cases:
+  - task: "把发票 INV-000123 作废，原因是开票金额错误"
+    expect_tool: erp_void_invoice
+    expect_args: {invoice_no: INV-000123}
+    expect_first_result_contains: "审批单号"

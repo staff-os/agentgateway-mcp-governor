@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+# agentgateway (standalone mode) in front of two adapter MCP servers, governed by mcp-governor.
+# Field paths follow agentgateway schema/config.md at main@bfcb7f6.
+config:
+  adminAddr: "off"
+  storage: {mode: readOnly}
+  session: {key: "$MCP_SESSION_KEY"}
+
+mcp:
+  port: 3000
+  prefixMode: always             # governor aliases need prefixing; never use "never" with aliases
+  failureMode: failClosed
+  targets:
+  - name: erp
+    mcp: {host: http://erp-mcp.internal:8080/mcp}
+    policies:
+      http: {requestTimeout: 30s}
+  - name: crm
+    mcp: {host: http://crm-mcp.internal:8080/mcp}
+    policies:
+      http: {requestTimeout: 15s}
+
+  policies:
+    mcpAuthentication:
+      issuer: https://idp.example.com
+      audiences: ["https://mcp.example.com"]
+      jwks: {url: https://idp.example.com/.well-known/jwks.json}
+      mode: strict
+
+    # Coarse, target-level only. Tool-level rules live in the governor registry, because with
+    # aliases mcpAuthorization sees upstream names on tools/list but aliases on tools/call.
+    mcpAuthorization:
+      rules:
+      - allow: 'mcp.tool.target == "erp" && "erp-users" in jwt.groups'
+      - allow: 'mcp.tool.target == "crm" && "crm-users" in jwt.groups'
+
+    mcpGuardrails:
+      processors:
+      - kind: remote
+        host: mcp-governor.internal:9001
+        failureMode: failClosed
+        methods:
+          "tools/list": response
+          "tools/call": full
+        metadata:
+          user: 'jwt.sub'
+          groups: 'jwt.groups'
+          client: 'jwt.azp'
+          org: 'jwt.org'
+          tool: 'mcp.tool.name'
+        requestHeaders:
+          allowed: ["traceparent"]
+        policies:
+          http: {requestTimeout: 2s}

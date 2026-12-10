@@ -1,0 +1,29 @@
+# Read-only workflow tool. Callers only see orders of their own company.
+target: erp
+upstream_name: getOrderSummary
+alias: get_order_summary
+status: approved
+owner: erp-platform
+risk: low
+title: 查询订单概要
+description: |
+  按订单号查询一张销售订单的概要：客户、金额、状态、明细行和发货进度。
+  适用于回答“这张订单现在怎么样了”。不要用它批量导出订单。
+  订单号格式为 SO 加 8 位数字，例如 SO20261201。
+annotations:
+  readOnlyHint: true
+  openWorldHint: false
+pinned_hash: "sha256:81f803f5b0f2cbf68d1465b3edf27c110ddab97cd73c11136c32a28d026190b5"
+access:
+  groups: [erp-users]
+constraints:
+  company_id: org            # forced to the caller's "org" metadata attribute
+arg_rules:
+  order_no:
+    required: true
+    pattern: "^SO\\d{8}$"
+    message: order_no 的格式应为 SO 加 8 位数字，例如 SO20261201
+output_fields:
+  customer_tax_id: confidential
+  customer_phone: internal
+evals: evals/get_order_summary.yaml

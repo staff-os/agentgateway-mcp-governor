@@ -1,0 +1,62 @@
+# mcp-governor configuration. Every key is optional; values below are the defaults unless noted.
+grpc_port: 9001                  # agentgateway mcpGuardrails remote processor connects here
+admin_port: 9090                 # /healthz, /metrics, /.well-known/jwks.json, approvals API
+admin_token_env: GOVERNOR_ADMIN_TOKEN   # admin API disabled when this env var is empty
+registry_dir: registry           # relative to this file; hot-reloaded on change
+
+# How agentgateway names tools in tools/list: auto | always | never.
+# auto works for prefixMode conditional/always; use "always" if the gateway sets prefixMode: always.
+prefixed: auto
+
+catalog:
+  pinning: enforce               # enforce | observe | off
+  hide_unregistered: true
+  approval_param: approval_id
+
+identity:                        # keys of the gateway's processor `metadata` map
+  user_key: user
+  groups_key: groups
+  client_key: client
+  session_key: session
+  tool_key: tool                 # mcp.tool.name; enables field-level DLP on responses (needs testing, see README)
+  require_user: true
+
+approval:
+  store: memory                  # memory (single replica) | redis
+  default_ttl: 30m
+  allow_self_approval: false
+  notifier:
+    type: log                    # log | webhook
+    # url: http://im-bot.internal/approvals
+    # timeout: 3s
+    # token_env: APPROVAL_WEBHOOK_TOKEN
+
+signer:
+  enabled: true
+  issuer: mcp-governor
+  ttl: 60s
+  header: x-agent-user-assertion
+  # jwk_file: secrets/governor-signing.jwk   # `mcp-governor gen-key > ...`; unset = ephemeral key (dev only)
+
+dlp:
+  enabled: true
+  detectors: [id_card_cn, bank_card, phone_cn, email, secret]
+  custom:
+    - name: employee_id
+      pattern: "\\bE\\d{7}\\b"
+      replacement: "[EMPLOYEE_ID]"
+  default_clearance: internal
+  clearance:
+    finance-leads: confidential
+    security-admins: secret
+  redacted_text: "[REDACTED]"
+
+opa:
+  url: ""                        # e.g. http://opa:8181/v1/data/mcp/decision ; empty disables
+  timeout: 300ms
+
+audit:
+  include_arguments: false       # true writes raw arguments to the audit log (mind PII)
+
+redis:
+  url: redis://localhost:6379

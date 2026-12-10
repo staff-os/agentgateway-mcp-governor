@@ -1,0 +1,22 @@
+{
+  "tools": [
+    {
+      "name": "searchCustomers",
+      "description": "Search customers by keyword",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyword": {"type": "string"},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 50}
+        },
+        "required": ["keyword"]
+      },
+      "annotations": {"readOnlyHint": true}
+    },
+    {
+      "name": "exportAllCustomers",
+      "description": "Export every customer",
+      "inputSchema": {"type": "object", "properties": {}}
+    }
+  ]
+}

@@ -7,7 +7,9 @@ import "google/protobuf/struct.proto";
 option go_package = "github.com/agentgateway/agentgateway/go/api;api";
 option java_package = "io.mcpgovernor.extmcp";
 option java_multiple_files = true;
-// Copied from agentgateway crates/protos/proto/ext_mcp.proto (main@bfcb7f6); only the java options above were added.
+// Copied from agentgateway (https://github.com/agentgateway/agentgateway),
+// crates/protos/proto/ext_mcp.proto at main@bfcb7f6, licensed under the Apache License 2.0.
+// Modification: the java_package and java_multiple_files options above were added.
 
 // ExtMcp is the wire protocol for an MCP-aware external policy server.
 // Modeled on Envoy ext_authz, but at the MCP method layer.

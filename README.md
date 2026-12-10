@@ -142,3 +142,9 @@ src/main/java/io/mcpgovernor/
   registry/                       注册表加载、校验、热加载
   audit/ metrics/ admin/ config/ json/
 ```
+
+## 许可
+
+本项目以 [Apache License 2.0](LICENSE) 发布。
+
+`src/main/proto/ext_mcp.proto` 来自 [agentgateway](https://github.com/agentgateway/agentgateway)（同为 Apache-2.0），只加了 Java 的 `option`，文件头注明了来源和改动。

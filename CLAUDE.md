@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-mcp-governor is an **ExtMcp policy server for agentgateway** (Java 21, Spring Boot 4.2, gRPC). agentgateway calls it as a `mcpGuardrails` `kind: remote` processor on `tools/list` responses and on `tools/call` requests and responses. It hides and rewrites the tool catalog, authorizes calls, runs async human approval, signs an identity assertion JWT for the downstream adapter, redacts responses (DLP), and writes an audit line for every decision. README.md (in Chinese) is the user-facing spec: registry format, approval flow, admin API, gateway wiring and known limitations.
+mcp-governor is an **ExtMcp policy server for agentgateway** (Java 21, Spring Boot 4.1, gRPC). agentgateway calls it as a `mcpGuardrails` `kind: remote` processor on `tools/list` responses and on `tools/call` requests and responses. It hides and rewrites the tool catalog, authorizes calls, runs async human approval, signs an identity assertion JWT for the downstream adapter, redacts responses (DLP), and writes an audit line for every decision. README.md (in Chinese) is the user-facing spec: registry format, approval flow, admin API, gateway wiring and known limitations.
 
 ## Commands
 

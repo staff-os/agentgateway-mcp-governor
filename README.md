@@ -1,6 +1,6 @@
 # mcp-governor
 
-agentgateway 的 **ExtMcp 策略服务**（Java 21、Spring Boot 4.2），实现《基于 agentgateway 二次开发的设计：把生产系统安全地开放给 Agent》第 4.2 节里的 governor：
+agentgateway 的 **ExtMcp 策略服务**（Java 21、Spring Boot 4.1），实现《基于 agentgateway 二次开发的设计：把生产系统安全地开放给 Agent》第 4.2 节里的 governor：
 
 | 模块 | 挂在哪个阶段 | 做什么 |
 |---|---|---|
@@ -15,6 +15,8 @@ agentgateway 的 **ExtMcp 策略服务**（Java 21、Spring Boot 4.2），实现
 ## 构建与运行
 
 需要 JDK 21 和 Maven 3.9+（protoc 和 gRPC 插件由 Maven 自动下载）。
+
+Spring Boot 用的是 4.1.x：已有多个补丁版本，开源支持到 2027-07-31。在那之前升级到 4.2.x 或更新的版本，Boot 自带的 gRPC 集成从 4.1.0 开始提供，4.2 也沿用同一套配置项。
 
 ```powershell
 mvn -q package

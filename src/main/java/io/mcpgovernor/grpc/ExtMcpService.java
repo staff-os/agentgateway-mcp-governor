@@ -140,7 +140,7 @@ public final class ExtMcpService extends ExtMcpGrpc.ExtMcpImplBase {
             if (modules.contains(Module.CATALOG) && catalog.hideUnregistered()) {
                 return deny(rec, AuthorizationError.Code.PERMISSION_DENIED, "工具 " + name + " 未登记，不能调用。");
             }
-            rec.emit("pass", "unregistered tool, hide_unregistered=false");
+            rec.emit("pass", "unregistered tool, governor.catalog.hide-unregistered=false");
             return pass();
         }
         ToolEntry tool = found.get();

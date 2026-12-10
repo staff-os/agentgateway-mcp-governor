@@ -1,6 +1,6 @@
 package io.mcpgovernor.catalog;
 
-import redis.clients.jedis.JedisPooled;
+import redis.clients.jedis.UnifiedJedis;
 
 import java.util.Map;
 import java.util.TreeMap;
@@ -10,9 +10,9 @@ public final class RedisDriftTracker implements DriftTracker {
 
     static final String KEY = "mcpgov:observed";
 
-    private final JedisPooled redis;
+    private final UnifiedJedis redis;
 
-    public RedisDriftTracker(JedisPooled redis) {
+    public RedisDriftTracker(UnifiedJedis redis) {
         this.redis = redis;
     }
 

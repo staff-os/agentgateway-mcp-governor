@@ -1,6 +1,6 @@
 # mcp-governor
 
-agentgateway 的 **ExtMcp 策略服务**（Java 21），实现《基于 agentgateway 二次开发的设计：把生产系统安全地开放给 Agent》第 4.2 节里的 governor：
+agentgateway 的 **ExtMcp 策略服务**（Java 21、Spring Boot 4.2），实现《基于 agentgateway 二次开发的设计：把生产系统安全地开放给 Agent》第 4.2 节里的 governor：
 
 | 模块 | 挂在哪个阶段 | 做什么 |
 |---|---|---|
@@ -21,23 +21,39 @@ mvn -q package
 ```
 
 ```powershell
-$env:GOVERNOR_ADMIN_TOKEN = "change-me"; java -jar target/mcp-governor-0.1.0-SNAPSHOT.jar serve examples/governor.yaml
+$env:GOVERNOR_ADMIN_TOKEN = "change-me"; java -jar target/mcp-governor.jar serve examples/governor.yaml
 ```
 
-| 端口 | 用途 |
+| 端口 | 配置项 | 用途 |
+|---|---|---|
+| 9001 | `spring.grpc.server.port` | gRPC：`agentgateway.dev.ext_mcp.ExtMcp`，以及标准 gRPC health（与 Actuator 健康状态联动） |
+| 9090 | `server.port` | HTTP：`/.well-known/jwks.json`、审批与管理接口、`/actuator/health`（含 `liveness`/`readiness`）、`/actuator/prometheus` |
+
+其他子命令（不启动 Spring）：
+
+```powershell
+java -jar target/mcp-governor.jar hash erp examples/upstream/erp-tools.json
+```
+
+```powershell
+java -jar target/mcp-governor.jar gen-key > secrets/governor-signing.jwk
+```
+
+## 配置
+
+标准的 Spring Boot 配置方式：内置默认值在 [application.yaml](src/main/resources/application.yaml)，`serve <文件>` 指定的文件叠加在上面，配置文件里的相对路径（`registry-dir`、`signer.jwk-file`）相对该文件所在目录解析。完整的配置项和默认值见 [examples/governor.yaml](examples/governor.yaml)。
+
+任何配置项都可以用环境变量或命令行参数覆盖，密钥类的值建议只用环境变量：
+
+| 环境变量 | 对应配置 |
 |---|---|
-| 9001 | gRPC：`agentgateway.dev.ext_mcp.ExtMcp`，以及标准 gRPC health |
-| 9090 | HTTP：`/healthz`、`/metrics`、`/.well-known/jwks.json`、管理接口 |
+| `GOVERNOR_ADMIN_TOKEN` | `governor.admin.token`，管理接口的静态令牌 |
+| `GOVERNOR_APPROVAL_NOTIFIER_TOKEN` | `governor.approval.notifier.token`，发给审批 Webhook 的 Bearer 令牌 |
+| `GOVERNOR_APPROVAL_STORE` / `GOVERNOR_REDIS_URL` | `governor.approval.store` / `governor.redis.url` |
+| `SERVER_PORT` / `SPRING_GRPC_SERVER_PORT` | HTTP / gRPC 端口 |
+| `GOVERNOR_CONFIG` | 等同于 `serve <文件>` |
 
-其他子命令：
-
-```powershell
-java -jar target/mcp-governor-0.1.0-SNAPSHOT.jar hash erp examples/upstream/erp-tools.json
-```
-
-```powershell
-java -jar target/mcp-governor-0.1.0-SNAPSHOT.jar gen-key > secrets/governor-signing.jwk
-```
+取值不合法（例如 `governor.catalog.pinning: sometimes`）时启动直接失败，不会带着错误配置运行。
 
 `hash` 给 CI 用：连预发环境的适配层拉一次 `tools/list`，算出每个工具的 `pinned_hash`，经评审后写进注册表。
 
@@ -67,7 +83,7 @@ mcpGuardrails:
 
 ## 工具注册表
 
-每个工具一个 YAML（或一个文件里放 `tools:` 列表），放在 `registry_dir` 下，**修改后自动热加载**；加载失败时保留旧版本，`governor_registry_synchronized` 指标变成 0。名为 `evals` 的目录会被跳过，评测用例可以放在旁边。示例见 [examples/registry](examples/registry)。
+每个工具一个 YAML（或一个文件里放 `tools:` 列表），放在 `governor.registry-dir` 下，**修改后自动热加载**；加载失败时保留旧版本，`governor_registry_synchronized` 指标变成 0。名为 `evals` 的目录会被跳过，评测用例可以放在旁边。示例见 [examples/registry](examples/registry)。
 
 ```yaml
 target: erp                       # agentgateway target 名
@@ -93,7 +109,7 @@ output_fields: {customer_tax_id: confidential}   # public | internal | confident
 ## 审批
 
 1. Agent 第一次调用高风险工具 → governor 创建审批单并通知审批人（`log` 或 `webhook`），返回 `isError: true` 的工具结果：“已提交审批，审批单号 AP-XXXX……审批通过后加上 approval_id 重新调用”。重复调用会复用同一张待审批的单子。
-2. IM 机器人或工单系统认证审批人后，调用管理接口：
+2. 审批人通过管理接口审批。下面是静态令牌方式（IM 机器人或工单系统认证审批人后代为调用）；接了 SSO 时见下一节：
 
    ```powershell
    Invoke-RestMethod -Method Post -Uri http://localhost:9090/approvals/AP-XXXX/approve -Headers @{Authorization = "Bearer $env:GOVERNOR_ADMIN_TOKEN"} -ContentType application/json -Body '{"approver":"carol","approver_groups":["finance-leads"],"comment":"ok"}'
@@ -101,21 +117,32 @@ output_fields: {customer_tax_id: confidential}   # public | internal | confident
 
 3. Agent 带 `approval_id` 重试 → governor 校验“已批准、未过期、未使用、用户/工具/参数完全一致”，原子地标记为已使用，**去掉 `approval_id`** 后转发。
 
-默认不允许自己批自己（`allow_self_approval`）。审批在网关的 `mcpAuthorization` **之前**执行，所以 governor 先做完授权再发起审批，不会出现“批了也执行不了”的单子。
+默认不允许自己批自己（`governor.approval.allow-self-approval`）。审批在网关的 `mcpAuthorization` **之前**执行，所以 governor 先做完授权再发起审批，不会出现“批了也执行不了”的单子。
 
-管理接口（需要 `Authorization: Bearer <GOVERNOR_ADMIN_TOKEN>`；没有设置 token 时返回 503）：
+## 管理接口与鉴权
+
+两种鉴权方式，二选一：
+
+| 方式 | 启用条件 | 审批人身份 |
+|---|---|---|
+| **SSO（推荐生产使用）** | 配置了 `spring.security.oauth2.resourceserver.jwt.issuer-uri`（或 `jwk-set-uri`） | 来自 JWT：`governor.admin.approver-claim`（默认 `sub`）和 `groups-claim`（默认 `groups`），请求体里的 `approver` 字段被忽略，无法冒充 |
+| 静态令牌 | 没有配置 SSO | `Authorization: Bearer <GOVERNOR_ADMIN_TOKEN>`；调用方是受信的集成（IM 机器人、工单系统），在请求体里传 `approver` 和 `approver_groups`。没有设置令牌时管理接口返回 503 |
+
+SSO 只作用于管理接口；ExtMcp 的 gRPC 端口不做应用层认证（agentgateway 不带令牌），请用网络策略限制来源，或用 `spring.grpc.server.ssl.*` 配置 mTLS。`/.well-known/jwks.json`、`/actuator/health`、`/actuator/prometheus` 不需要认证，HTTP 端口应只在集群内可达；也可以用 `management.server.port` 把 Actuator 放到单独的端口。
 
 | 方法与路径 | 说明 |
 |---|---|
 | `GET /approvals` | 待审批列表 |
 | `GET /approvals/{id}` | 单个审批单 |
-| `POST /approvals/{id}/approve`、`/reject` | 审批，body：`approver`、`approver_groups`、`comment` |
+| `POST /approvals/{id}/approve`、`/reject` | 审批，body：`comment`；静态令牌方式还要传 `approver`、`approver_groups` |
 | `POST /admin/reload` | 立即重新加载注册表 |
 | `GET /admin/drift` | 每个工具的锁定哈希与最近一次观察到的哈希（`ok` / `drift` / `unpinned` / `not_seen`） |
 
 ## 多副本部署
 
-`approval.store: redis` 时，审批单（Lua 脚本保证状态迁移原子）和观察到的定义哈希都放在 Redis，副本之间共享；同时必须用 `signer.jwk_file` 配置**同一把签名密钥**，否则适配层验签会失败。
+`governor.approval.store: redis` 时，审批单（Lua 脚本保证状态迁移原子）和观察到的定义哈希都放在 Redis，副本之间共享，Redis 状态也会进入 `/actuator/health`；同时必须用 `governor.signer.jwk-file` 配置**同一把签名密钥**，否则适配层验签会失败。
+
+注册表热加载失败时 `/actuator/health` 仍是 UP（旧版本继续生效是设计行为），请对 `governor_registry_synchronized == 0` 告警。
 
 ## 已知限制与待实测
 
@@ -126,13 +153,19 @@ output_fields: {customer_tax_id: confidential}   # public | internal | confident
 | JSON-RPC 错误不经过响应钩子 | 适配层的错误信息不会被脱敏，适配层自己要保证干净 |
 | stdio 上游 | `header_mutation` 对 stdio 无效，身份断言到不了；适配层请用 Streamable HTTP |
 | 列表缓存 | 网关缓存的是策略执行前的列表页，所以每次 `tools/list` 仍会调用 governor |
-| Windows 启动报 `Unable to establish loopback connection` | JDK 的 NIO 在临时目录建 Unix 域套接字，`TEMP` 路径太长或受限时会失败（与本项目代码无关）。加 `-Djdk.net.unixdomain.tmpdir=C:\短路径` 即可 |
+| Windows 启动报 `Unable to establish loopback connection` | JDK 的 NIO 在临时目录建 Unix 域套接字，`TEMP` 路径太长或受限时会失败（与本项目代码无关）。加 `-Djdk.net.unixdomain.tmpdir=C:\短路径` 即可；跑测试时用 `mvn test "-DargLine=-Djdk.net.unixdomain.tmpdir=C:\短路径"` |
+| 两套 Jackson | 核心模块（MCP 报文、注册表、审计、Redis）用 Jackson 2；Spring MVC 的管理接口用 Boot 4 默认的 Jackson 3，并配置成相同的 snake_case 输出。两者包名不同，可以共存 |
 
 ## 代码结构
 
+策略模块是纯 Java，不依赖 Spring（单元测试直接构造它们）；Spring 只出现在 `boot/`、`admin/` 和入口里。
+
 ```
 src/main/java/io/mcpgovernor/
-  Main.java, Governor.java        入口、组件装配
+  Main.java                       入口：hash / gen-key 子命令，或启动 Spring
+  GovernorApplication.java        Spring Boot 应用
+  boot/GovernorConfiguration.java 用配置创建各个策略组件，注册 gRPC 拦截器和健康检查
+  admin/                          管理接口（Spring MVC）、JWKS、鉴权（Spring Security）
   grpc/ExtMcpService.java         ExtMcp 实现：请求/响应两个阶段的编排
   catalog/                        目录治理、工具名前缀处理、定义哈希、漂移跟踪（内存/Redis）
   authz/                          注册表 PDP、OPA PDP、组合
@@ -140,7 +173,9 @@ src/main/java/io/mcpgovernor/
   identity/                       身份、Struct 转换、JWT 断言签名
   dlp/                            脱敏
   registry/                       注册表加载、校验、热加载
-  audit/ metrics/ admin/ config/ json/
+  config/                         配置（@ConfigurationProperties("governor")）
+  metrics/                        指标门面，底层是 Micrometer
+  audit/ json/
 ```
 
 ## 许可

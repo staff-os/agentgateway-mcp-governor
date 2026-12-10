@@ -1,0 +1,45 @@
+# Built-in defaults. Override with a config file (`mcp-governor serve governor.yaml`), command-line
+# arguments (--server.port=8080) or environment variables (SERVER_PORT, GOVERNOR_ADMIN_TOKEN, ...).
+spring:
+  application:
+    name: mcp-governor
+  main:
+    banner-mode: "off"
+  threads:
+    virtual:
+      enabled: true
+  grpc:
+    server:
+      port: 9001                       # agentgateway's mcpGuardrails remote processor connects here
+      reflection:
+        enabled: false
+  jackson:                             # admin API JSON, same shape as the audit log and Redis records
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: non_null
+  autoconfigure:
+    exclude:
+      # Admin authentication is a static token or SSO JWT (AdminSecurityConfiguration); no form users.
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+      # SSO is for the admin API only. Without these exclusions an SSO JwtDecoder would also demand a
+      # bearer token on the ExtMcp gRPC port, which agentgateway does not send. Protect that port with
+      # the network (and spring.grpc.server.ssl.* for mTLS) instead.
+      - org.springframework.boot.grpc.server.autoconfigure.security.GrpcServerSecurityAutoConfiguration
+      - org.springframework.boot.grpc.server.autoconfigure.security.GrpcServerOAuth2ResourceServerAutoConfiguration
+
+server:
+  port: 9090                           # JWKS, approvals/admin API, actuator
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true                  # /actuator/health/liveness and /readiness for Kubernetes
+
+logging:
+  level:
+    io.grpc: WARN
+    io.netty: WARN

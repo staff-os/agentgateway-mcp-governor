@@ -1,62 +1,84 @@
-# mcp-governor configuration. Every key is optional; values below are the defaults unless noted.
-grpc_port: 9001                  # agentgateway mcpGuardrails remote processor connects here
-admin_port: 9090                 # /healthz, /metrics, /.well-known/jwks.json, approvals API
-admin_token_env: GOVERNOR_ADMIN_TOKEN   # admin API disabled when this env var is empty
-registry_dir: registry           # relative to this file; hot-reloaded on change
+# mcp-governor configuration, loaded on top of the built-in application.yaml:
+#   java -jar mcp-governor.jar serve examples/governor.yaml
+# Every key is optional; values below are the defaults unless noted. Any key can also come from an
+# environment variable (governor.admin.token -> GOVERNOR_ADMIN_TOKEN) or --key=value arguments.
 
-# How agentgateway names tools in tools/list: auto | always | never.
-# auto works for prefixMode conditional/always; use "always" if the gateway sets prefixMode: always.
-prefixed: auto
+spring:
+  grpc:
+    server:
+      port: 9001                     # agentgateway mcpGuardrails remote processor connects here
+  # Admin API via SSO instead of the static token: approver and groups then come from the JWT.
+  # security:
+  #   oauth2:
+  #     resourceserver:
+  #       jwt:
+  #         issuer-uri: https://sso.example.com/realms/corp
 
-catalog:
-  pinning: enforce               # enforce | observe | off
-  hide_unregistered: true
-  approval_param: approval_id
+server:
+  port: 9090                         # /.well-known/jwks.json, approvals and admin API, /actuator/*
 
-identity:                        # keys of the gateway's processor `metadata` map
-  user_key: user
-  groups_key: groups
-  client_key: client
-  session_key: session
-  tool_key: tool                 # mcp.tool.name; enables field-level DLP on responses (needs testing, see README)
-  require_user: true
+governor:
+  registry-dir: registry             # relative to this file; hot-reloaded on change
+  # registry-watch: true
 
-approval:
-  store: memory                  # memory (single replica) | redis
-  default_ttl: 30m
-  allow_self_approval: false
-  notifier:
-    type: log                    # log | webhook
-    # url: http://im-bot.internal/approvals
-    # timeout: 3s
-    # token_env: APPROVAL_WEBHOOK_TOKEN
+  # How agentgateway names tools in tools/list: auto | always | never.
+  # auto works for prefixMode conditional/always; use "always" if the gateway sets prefixMode: always.
+  prefixed: auto
 
-signer:
-  enabled: true
-  issuer: mcp-governor
-  ttl: 60s
-  header: x-agent-user-assertion
-  # jwk_file: secrets/governor-signing.jwk   # `mcp-governor gen-key > ...`; unset = ephemeral key (dev only)
+  admin:
+    # token: ...                     # set GOVERNOR_ADMIN_TOKEN instead; admin API answers 503 without it (unless SSO)
+    approver-claim: sub              # SSO mode: claim with the approver id
+    groups-claim: groups             # SSO mode: claim with the approver's groups
 
-dlp:
-  enabled: true
-  detectors: [id_card_cn, bank_card, phone_cn, email, secret]
-  custom:
-    - name: employee_id
-      pattern: "\\bE\\d{7}\\b"
-      replacement: "[EMPLOYEE_ID]"
-  default_clearance: internal
-  clearance:
-    finance-leads: confidential
-    security-admins: secret
-  redacted_text: "[REDACTED]"
+  catalog:
+    pinning: enforce                 # enforce | observe | off
+    hide-unregistered: true
+    approval-param: approval_id
 
-opa:
-  url: ""                        # e.g. http://opa:8181/v1/data/mcp/decision ; empty disables
-  timeout: 300ms
+  identity:                          # keys of the gateway's processor `metadata` map
+    user-key: user
+    groups-key: groups
+    client-key: client
+    session-key: session
+    tool-key: tool                   # mcp.tool.name; enables field-level DLP on responses (needs testing, see README)
+    require-user: true
 
-audit:
-  include_arguments: false       # true writes raw arguments to the audit log (mind PII)
+  approval:
+    store: memory                    # memory (single replica) | redis
+    default-ttl: 30m
+    allow-self-approval: false
+    notifier:
+      type: log                      # log | webhook
+      # url: http://im-bot.internal/approvals
+      # timeout: 3s
+      # token: ...                   # set GOVERNOR_APPROVAL_NOTIFIER_TOKEN instead
 
-redis:
-  url: redis://localhost:6379
+  signer:
+    enabled: true
+    issuer: mcp-governor
+    ttl: 60s
+    header: x-agent-user-assertion
+    # jwk-file: secrets/governor-signing.jwk   # `mcp-governor gen-key > ...`; unset = ephemeral key (dev only)
+
+  dlp:
+    enabled: true
+    detectors: [id_card_cn, bank_card, phone_cn, email, secret]
+    custom:
+      - name: employee_id
+        pattern: "\\bE\\d{7}\\b"
+        replacement: "[EMPLOYEE_ID]"
+    default-clearance: internal
+    clearance:
+      finance-leads: confidential
+      security-admins: secret
+    redacted-text: "[REDACTED]"
+
+  opa:
+    url: ""                          # e.g. http://opa:8181/v1/data/mcp/decision ; empty disables
+    timeout: 300ms
+
+  audit:
+    include-arguments: false         # true writes raw arguments to the audit log (mind PII)
+
+  redis:
+    url: redis://localhost:6379

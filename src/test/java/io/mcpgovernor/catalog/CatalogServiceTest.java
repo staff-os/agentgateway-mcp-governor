@@ -79,8 +79,8 @@ class CatalogServiceTest {
 
     @Test
     void observeModeKeepsDriftedToolsVisible() throws Exception {
-        GovernorConfig cfg = new GovernorConfig(null, null, null, null, null,
-                new GovernorConfig.Catalog("observe", true, null), null, null, null, null, null, null, null);
+        GovernorConfig cfg = new GovernorConfig(null, null, null,
+                new GovernorConfig.Catalog("observe", true, null), null, null, null, null, null, null, null, null);
         TestFixtures f = new TestFixtures(cfg);
         ObjectNode list = TestFixtures.multiplexedList("erp");
         ((ObjectNode) list.get("tools").get(1)).put("description", "changed");
@@ -92,8 +92,8 @@ class CatalogServiceTest {
 
     @Test
     void unchangedListIsPassedThrough() throws Exception {
-        GovernorConfig cfg = new GovernorConfig(null, null, null, null, null,
-                new GovernorConfig.Catalog("off", false, null), null, null, null, null, null, null, null);
+        GovernorConfig cfg = new GovernorConfig(null, null, null,
+                new GovernorConfig.Catalog("off", false, null), null, null, null, null, null, null, null, null);
         TestFixtures f = new TestFixtures(cfg);
         ObjectNode list = Json.MCP.createObjectNode();
         list.putArray("tools").addObject().put("name", "other_tool").put("description", "x");

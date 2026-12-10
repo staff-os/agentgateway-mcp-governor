@@ -1,17 +1,26 @@
 package io.mcpgovernor.config;
 
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Governor configuration (governor.yaml, snake_case keys). Every section is optional; the
- * compact constructors fill in defaults so the rest of the code never sees nulls.
+ * Governor configuration, bound from the {@code governor.*} Spring properties (application.yaml,
+ * an extra config file, or environment variables such as {@code GOVERNOR_ADMIN_TOKEN}). Ports are
+ * standard Spring properties: {@code spring.grpc.server.port} for ExtMcp, {@code server.port} for HTTP.
+ *
+ * <p>Every section is optional; the compact constructors fill in defaults and reject invalid values,
+ * so the rest of the code never sees nulls and a bad value fails startup.
+ *
+ * @param baseDir relative paths in this config (registry-dir, signer.jwk-file) resolve against it;
+ *                {@code mcp-governor serve <file>} sets it to the file's directory
  */
+@ConfigurationProperties("governor")
 public record GovernorConfig(
-        Integer grpcPort,
-        Integer adminPort,
-        String adminTokenEnv,
+        String baseDir,
         String registryDir,
         String prefixed,
         Catalog catalog,
@@ -21,12 +30,11 @@ public record GovernorConfig(
         Dlp dlp,
         Opa opa,
         Audit audit,
-        Redis redis) {
+        Redis redis,
+        Admin admin) {
 
     public GovernorConfig {
-        grpcPort = grpcPort == null ? 9001 : grpcPort;
-        adminPort = adminPort == null ? 9090 : adminPort;
-        adminTokenEnv = blank(adminTokenEnv) ? "GOVERNOR_ADMIN_TOKEN" : adminTokenEnv;
+        baseDir = blank(baseDir) ? "." : baseDir;
         registryDir = blank(registryDir) ? "registry" : registryDir;
         prefixed = blank(prefixed) ? "auto" : prefixed;
         if (!List.of("auto", "always", "never").contains(prefixed)) {
@@ -40,10 +48,17 @@ public record GovernorConfig(
         opa = opa == null ? new Opa(null, null) : opa;
         audit = audit == null ? new Audit(null) : audit;
         redis = redis == null ? new Redis(null) : redis;
+        admin = admin == null ? new Admin(null, null, null) : admin;
     }
 
     public static GovernorConfig defaults() {
-        return new GovernorConfig(null, null, null, null, null, null, null, null, null, null, null, null, null);
+        return new GovernorConfig(null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    /** Resolves a configured path against {@link #baseDir()}. */
+    public Path path(String configured) {
+        Path p = Path.of(configured);
+        return p.isAbsolute() ? p : Path.of(baseDir).resolve(p).normalize();
     }
 
     /**
@@ -96,8 +111,8 @@ public record GovernorConfig(
         }
     }
 
-    /** @param tokenEnv env var holding a bearer token sent to the webhook */
-    public record Notifier(String type, String url, String timeout, String tokenEnv) {
+    /** @param token bearer token sent to the webhook (env: {@code GOVERNOR_APPROVAL_NOTIFIER_TOKEN}) */
+    public record Notifier(String type, String url, String timeout, String token) {
         public Notifier {
             type = blank(type) ? "log" : type;
             if (!List.of("log", "webhook").contains(type)) {
@@ -163,6 +178,29 @@ public record GovernorConfig(
     public record Redis(String url) {
         public Redis {
             url = blank(url) ? "redis://localhost:6379" : url;
+        }
+    }
+
+    /**
+     * Admin API authentication. With {@code spring.security.oauth2.resourceserver.jwt.*} configured,
+     * callers present an SSO JWT and the approver is taken from it; otherwise the static {@code token}
+     * is required (for an IM bot or ticketing integration that authenticates approvers itself).
+     *
+     * @param token         static bearer token (env: {@code GOVERNOR_ADMIN_TOKEN}); empty disables token mode
+     * @param approverClaim JWT claim holding the approver id
+     * @param groupsClaim   JWT claim holding the approver's groups (list or comma/space separated)
+     */
+    public record Admin(String token, String approverClaim, String groupsClaim) {
+        public Admin {
+            token = blank(token) ? null : token;
+            approverClaim = blank(approverClaim) ? "sub" : approverClaim;
+            groupsClaim = blank(groupsClaim) ? "groups" : groupsClaim;
+        }
+
+        @Override
+        public String toString() {
+            return "Admin[token=" + (token == null ? "unset" : "***") + ", approverClaim=" + approverClaim
+                    + ", groupsClaim=" + groupsClaim + "]";
         }
     }
 

@@ -71,7 +71,7 @@ public final class ApprovalService {
                 tool.approval().approvers(), allowSelf, traceId, now, now + ttl.toMillis(),
                 null, null, null, null);
         store.create(r);
-        metrics.inc("governor_approvals_total", "event", "requested", "target", tool.target());
+        metrics.inc("governor_approvals_total", "event", "requested");
         notifier.requested(r);
         return r;
     }

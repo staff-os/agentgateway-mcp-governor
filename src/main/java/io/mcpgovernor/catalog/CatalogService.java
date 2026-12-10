@@ -71,7 +71,7 @@ public final class CatalogService {
             if (split == null) {
                 if (cfg.hideUnregistered()) {
                     log.warn("tools/list: cannot attribute tool '{}' to a target {}; hidden", clientName, serviceNames);
-                    metrics.inc("governor_catalog_hidden_total", "reason", "unattributed");
+                    metrics.inc("governor_catalog_hidden_total", "reason", "unattributed", "target", "");
                     changed = true;
                     dropped++;
                 } else {
@@ -90,7 +90,7 @@ public final class CatalogService {
                 dropped++;
                 continue;
             }
-            if (found.isEmpty()) { // unregistered but hide_unregistered=false
+            if (found.isEmpty()) { // unregistered but governor.catalog.hide-unregistered=false
                 out.add(tool);
                 continue;
             }

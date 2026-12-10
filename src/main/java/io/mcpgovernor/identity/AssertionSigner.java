@@ -57,7 +57,7 @@ public final class AssertionSigner {
         ECKey key;
         if (jwkFile == null) {
             key = generateKey();
-            log.warn("signer.jwk_file is not set: using an ephemeral key. Adapters must refetch the JWKS after every "
+            log.warn("governor.signer.jwk-file is not set: using an ephemeral key. Adapters must refetch the JWKS after every "
                     + "restart, and replicas will not share a key. Do not run like this in production.");
         } else {
             try {

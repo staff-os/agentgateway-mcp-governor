@@ -15,6 +15,7 @@ public final class RegistryHolder {
     private final Path dir;
     private final Metrics metrics;
     private final AtomicReference<Registry> current = new AtomicReference<>(Registry.empty());
+    private volatile boolean inSync = true;
 
     public RegistryHolder(Path dir, Metrics metrics) {
         this.dir = dir;
@@ -36,11 +37,17 @@ public final class RegistryHolder {
         return dir;
     }
 
+    /** False after a failed reload, until the next successful one: the files on disk are not what is served. */
+    public boolean inSync() {
+        return inSync;
+    }
+
     /** Initial load: failures are fatal. */
     public void loadOrThrow() throws Exception {
         Registry r = RegistryLoader.load(dir);
         current.set(r);
         metrics.gauge("governor_registry_tools", r.size());
+        metrics.gauge("governor_registry_synchronized", 1);
         log.info("registry loaded: {} tools, version {}", r.size(), r.version());
     }
 
@@ -55,6 +62,7 @@ public final class RegistryHolder {
             metrics.inc("governor_registry_reloads_total", "result", "success");
             metrics.gauge("governor_registry_tools", r.size());
             metrics.gauge("governor_registry_synchronized", 1);
+            inSync = true;
             if (!r.version().equals(prev.version())) {
                 log.info("registry reloaded: {} tools, version {} -> {}", r.size(), prev.version(), r.version());
             }
@@ -62,6 +70,7 @@ public final class RegistryHolder {
         } catch (Exception e) {
             metrics.inc("governor_registry_reloads_total", "result", "failure");
             metrics.gauge("governor_registry_synchronized", 0);
+            inSync = false;
             log.error("registry reload failed, keeping version {}: {}", current().version(), e.getMessage());
             return false;
         }

@@ -1,7 +1,7 @@
 package io.mcpgovernor.approval;
 
 import io.mcpgovernor.json.Json;
-import redis.clients.jedis.JedisPooled;
+import redis.clients.jedis.UnifiedJedis;
 import redis.clients.jedis.params.SetParams;
 
 import java.io.IOException;
@@ -51,9 +51,9 @@ public final class RedisApprovalStore implements ApprovalStore {
             return 'OK'
             """;
 
-    private final JedisPooled redis;
+    private final UnifiedJedis redis;
 
-    public RedisApprovalStore(JedisPooled redis) {
+    public RedisApprovalStore(UnifiedJedis redis) {
         this.redis = redis;
     }
 

@@ -5,6 +5,8 @@ config:
   adminAddr: "off"
   storage: {mode: readOnly}
   session: {key: "$MCP_SESSION_KEY"}
+  # backend:
+  #   h2KeepaliveInterval: 30s     # applies to all backends; mcp-governor permits pings every >=10s
 
 mcp:
   port: 3000
@@ -52,3 +54,9 @@ mcp:
           allowed: ["traceparent"]
         policies:
           http: {requestTimeout: 2s}
+          # mTLS to the governor (pair with spring.grpc.server.ssl.* in governor.yaml):
+          # backendTLS:
+          #   cert: /etc/agentgateway/tls/gateway-client.crt
+          #   key: /etc/agentgateway/tls/gateway-client.key
+          #   root: /etc/agentgateway/tls/governor-ca.crt
+          #   hostname: mcp-governor.internal

@@ -1,6 +1,5 @@
 package io.mcpgovernor.boot;
 
-import io.grpc.ServerInterceptor;
 import io.mcpgovernor.approval.ApprovalNotifier;
 import io.mcpgovernor.approval.ApprovalService;
 import io.mcpgovernor.approval.ApprovalStore;
@@ -21,19 +20,20 @@ import io.mcpgovernor.config.Durations;
 import io.mcpgovernor.config.GovernorConfig;
 import io.mcpgovernor.dlp.DlpService;
 import io.mcpgovernor.grpc.ExtMcpService;
-import io.mcpgovernor.grpc.TraceContextInterceptor;
 import io.mcpgovernor.identity.AssertionSigner;
 import io.mcpgovernor.metrics.Metrics;
 import io.mcpgovernor.registry.RegistryHolder;
 import io.mcpgovernor.registry.RegistryWatcher;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.grpc.server.GlobalServerInterceptor;
+import org.springframework.boot.grpc.server.autoconfigure.GrpcServerExecutorProvider;
 import redis.clients.jedis.RedisClient;
 import redis.clients.jedis.UnifiedJedis;
 
@@ -42,6 +42,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 /**
  * Creates the policy components (plain Java) from {@link GovernorConfig}. {@link ExtMcpService} is a
@@ -163,18 +167,45 @@ public class GovernorConfiguration {
         return new CatalogService(registry, drift, cfg, metrics);
     }
 
+    /**
+     * The audit trace id is the current span's: Spring gRPC's observation interceptor continues the
+     * gateway's {@code traceparent}, so audit lines, logs (MDC) and exported spans share one trace.
+     */
     @Bean
     ExtMcpService extMcpService(GovernorConfig cfg, RegistryHolder registry, CatalogService catalog,
                                 PolicyDecisionPoint pdp, ApprovalService approvals,
-                                ObjectProvider<AssertionSigner> signer, Metrics metrics) {
+                                ObjectProvider<AssertionSigner> signer, ObjectProvider<Tracer> tracer,
+                                Metrics metrics) {
+        Tracer t = tracer.getIfAvailable();
+        Supplier<String> traceIds = t == null ? () -> null : () -> {
+            Span span = t.currentSpan();
+            return span == null ? null : span.context().traceId();
+        };
         return new ExtMcpService(cfg, registry, catalog, pdp, approvals, signer.getIfAvailable(),
-                new DlpService(cfg.dlp()), new AuditSink(), metrics);
+                new DlpService(cfg.dlp()), new AuditSink(), metrics, traceIds);
     }
 
-    /** Puts the gateway's W3C trace id into the gRPC context so audit lines can be joined with gateway logs. */
+    /**
+     * Runs ExtMcp handlers on virtual threads, since they block on Redis and OPA calls.
+     * {@code spring.threads.virtual.enabled} covers Tomcat but not the gRPC server, so it is set here.
+     */
     @Bean
-    @GlobalServerInterceptor
-    ServerInterceptor traceContextInterceptor() {
-        return new TraceContextInterceptor();
+    VirtualThreadGrpcExecutor grpcServerExecutorProvider() {
+        return new VirtualThreadGrpcExecutor();
+    }
+
+    static final class VirtualThreadGrpcExecutor implements GrpcServerExecutorProvider, AutoCloseable {
+        private final ExecutorService executor =
+                Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("grpc-vt-", 0).factory());
+
+        @Override
+        public Executor getExecutor() {
+            return executor;
+        }
+
+        @Override
+        public void close() {
+            executor.shutdown();
+        }
     }
 }

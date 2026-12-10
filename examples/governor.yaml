@@ -7,6 +7,23 @@ spring:
   grpc:
     server:
       port: 9001                     # agentgateway mcpGuardrails remote processor connects here
+      inbound:
+        message:
+          max-size: 32MB             # whole tools/list and tools/call results arrive here
+      # mTLS: only the gateway, with a client certificate from your CA, may call ExtMcp.
+      # The gateway side is the processor's policies.backendTLS (examples/agentgateway-config.yaml).
+      # ssl:
+      #   bundle: governor-grpc
+      #   client-auth: require
+  # ssl:
+  #   bundle:
+  #     pem:
+  #       governor-grpc:
+  #         keystore:
+  #           certificate: file:/etc/mcp-governor/tls/governor.crt
+  #           private-key: file:/etc/mcp-governor/tls/governor.key
+  #         truststore:
+  #           certificate: file:/etc/mcp-governor/tls/gateway-ca.crt   # CA that issued the gateway's client cert
   # Admin API via SSO instead of the static token: approver and groups then come from the JWT.
   # security:
   #   oauth2:
@@ -16,6 +33,15 @@ spring:
 
 server:
   port: 9090                         # /.well-known/jwks.json, approvals and admin API, /actuator/*
+
+# Tracing continues the gateway's traceparent; audit lines and logs carry the same trace id.
+# Spans are exported only when an OTLP endpoint is set:
+# management:
+#   opentelemetry:
+#     tracing:
+#       export:
+#         otlp:
+#           endpoint: http://otel-collector:4318/v1/traces
 
 governor:
   registry-dir: registry             # relative to this file; hot-reloaded on change

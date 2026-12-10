@@ -46,6 +46,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * The agentgateway {@code ExtMcp} policy server.
@@ -82,10 +83,23 @@ public final class ExtMcpService extends ExtMcpGrpc.ExtMcpImplBase {
     private final DlpService dlp;
     private final AuditSink audit;
     private final Metrics metrics;
+    private final Supplier<String> traceIds;
 
     public ExtMcpService(GovernorConfig cfg, RegistryHolder registry, CatalogService catalog,
                          PolicyDecisionPoint pdp, ApprovalService approvals, AssertionSigner signer,
                          DlpService dlp, AuditSink audit, Metrics metrics) {
+        this(cfg, registry, catalog, pdp, approvals, signer, dlp, audit, metrics, () -> null);
+    }
+
+    /**
+     * @param traceIds current W3C trace id, or null; read once per RPC on the handler thread. In the
+     *                 server it comes from Micrometer Tracing, which continues the gateway's
+     *                 {@code traceparent}.
+     */
+    public ExtMcpService(GovernorConfig cfg, RegistryHolder registry, CatalogService catalog,
+                         PolicyDecisionPoint pdp, ApprovalService approvals, AssertionSigner signer,
+                         DlpService dlp, AuditSink audit, Metrics metrics, Supplier<String> traceIds) {
+        this.traceIds = traceIds;
         this.cfg = cfg;
         this.registry = registry;
         this.catalog = catalog;
@@ -357,7 +371,7 @@ public final class ExtMcpService extends ExtMcpGrpc.ExtMcpImplBase {
         final String method;
         final Identity who;
         final long start;
-        final String traceId = TraceContextInterceptor.TRACE_ID.get();
+        final String traceId = traceIds.get();
         String target;
         String tool;
         String exposedName;

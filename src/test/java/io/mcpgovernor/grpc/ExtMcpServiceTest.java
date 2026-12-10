@@ -9,7 +9,6 @@ import com.nimbusds.jwt.SignedJWT;
 import io.grpc.ManagedChannel;
 import io.grpc.Metadata;
 import io.grpc.Server;
-import io.grpc.ServerInterceptors;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import io.grpc.stub.MetadataUtils;
@@ -56,7 +55,7 @@ class ExtMcpServiceTest {
         f = new TestFixtures();
         String name = InProcessServerBuilder.generateName();
         server = InProcessServerBuilder.forName(name).directExecutor()
-                .addService(ServerInterceptors.intercept(f.service, new TraceContextInterceptor()))
+                .addService(f.service)
                 .build().start();
         channel = InProcessChannelBuilder.forName(name).directExecutor().build();
         Metadata md = new Metadata();
@@ -130,7 +129,7 @@ class ExtMcpServiceTest {
         assertFalse(body.contains("debugDump"));
         assertFalse(body.contains("exportAllCustomers"));
         assertEquals("list_filtered", f.audit.last().decision());
-        assertEquals(TRACE, f.audit.last().traceId());
+        assertEquals(f.traceId, f.audit.last().traceId()); // real propagation: GovernorApplicationTest
     }
 
     @Test

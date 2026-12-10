@@ -4,6 +4,9 @@ target/
 # runtime output (audit log written by tests and local runs)
 logs/
 
+# Windows workaround dir for the JDK's NIO Unix-domain sockets (see README)
+.mvn-uds/
+
 # signing keys and other secrets
 secrets/
 *.jwk

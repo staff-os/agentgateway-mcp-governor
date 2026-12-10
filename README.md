@@ -76,12 +76,27 @@ mcpGuardrails:
       client: 'jwt.azp'
       org: 'jwt.org'                    # 注册表 constraints 引用的属性
       tool: 'mcp.tool.name'             # 响应阶段字段级脱敏需要
-    requestHeaders: {allowed: ["traceparent"]}
+    requestHeaders: {allowed: ["traceparent"]}   # 链路追踪接上网关的 trace
+    policies:
+      backendTLS: {cert: ..., key: ..., root: ..., hostname: mcp-governor.internal}   # mTLS，见下文
 ```
 
 - **`prefixMode` 不能是 `never`**：别名依赖网关按 `_` 拆前缀、不去上游查名字。
 - **`mcpAuthorization` 只写 target 级规则**：用了别名后，网关在 `tools/list` 上用原名、在 `tools/call` 上用别名做 RBAC，工具级授权放在注册表里。
 - 也可以挂成多个处理器，用 `metadata.modules: "'catalog'"` / `"'authz'"` / `"'dlp'"` 选择模块，分别设置 `failureMode`。
+
+### gRPC 连接的几项设置（已对照 agentgateway 源码）
+
+| 项 | governor 默认值 | 原因 |
+|---|---|---|
+| 入站消息上限 | `spring.grpc.server.inbound.message.max-size: 32MB`（gRPC 默认 4MB） | 网关把完整的 `tools/list` 和 `tools/call` 结果发过来，自己不限大小（`GRPC_MAX_DECODING_MESSAGE_SIZE = usize::MAX`）。超过上限会返回 `RESOURCE_EXHAUSTED`，按 `failureMode` 处理，工具调用直接失败。结果可能更大时继续调大 |
+| keepalive | `spring.grpc.server.keepalive.permit.time: 10s`、`permit.without-calls: true` | 网关的 `config.backend.h2KeepaliveInterval` 默认关闭；一旦打开，它会对空闲连接也发 PING。gRPC 的默认值（至少隔 5 分钟、空闲时不许 PING）会以 `too_many_pings` 断开连接 |
+| mTLS | 默认关闭，见 [examples/governor.yaml](examples/governor.yaml) | 网关侧是处理器的 `policies.backendTLS`（`cert`/`key`/`root`/`hostname`）；governor 侧用 Spring SSL Bundle，`spring.grpc.server.ssl.client-auth: require` 只接受带客户端证书的连接 |
+| 处理线程 | 虚拟线程 | 处理逻辑会阻塞在 Redis 和 OPA 调用上；`spring.threads.virtual.enabled` 只作用于 Tomcat，gRPC 的执行器在 `GovernorConfiguration` 里单独设置 |
+
+### 链路追踪
+
+用 Micrometer Tracing（OpenTelemetry）：Spring gRPC 的 Observation 拦截器接上网关转发来的 `traceparent`，审计日志的 `trace_id`、运行日志里的 `[traceId,spanId]` 和导出的 span 属于同一条链路。只有配置了 OTLP 地址（`management.opentelemetry.tracing.export.otlp.endpoint`）才会导出 span；采样率默认 1.0，并且跟随网关传来的采样标记。
 
 ## 工具注册表
 
@@ -130,7 +145,7 @@ output_fields: {customer_tax_id: confidential}   # public | internal | confident
 | **SSO（推荐生产使用）** | 配置了 `spring.security.oauth2.resourceserver.jwt.issuer-uri`（或 `jwk-set-uri`） | 来自 JWT：`governor.admin.approver-claim`（默认 `sub`）和 `groups-claim`（默认 `groups`），请求体里的 `approver` 字段被忽略，无法冒充 |
 | 静态令牌 | 没有配置 SSO | `Authorization: Bearer <GOVERNOR_ADMIN_TOKEN>`；调用方是受信的集成（IM 机器人、工单系统），在请求体里传 `approver` 和 `approver_groups`。没有设置令牌时管理接口返回 503 |
 
-SSO 只作用于管理接口；ExtMcp 的 gRPC 端口不做应用层认证（agentgateway 不带令牌），请用网络策略限制来源，或用 `spring.grpc.server.ssl.*` 配置 mTLS。`/.well-known/jwks.json`、`/actuator/health`、`/actuator/prometheus` 不需要认证，HTTP 端口应只在集群内可达；也可以用 `management.server.port` 把 Actuator 放到单独的端口。
+SSO 只作用于管理接口；ExtMcp 的 gRPC 端口不做应用层认证（agentgateway 不带令牌），请用网络策略限制来源，并按上文配置 mTLS。`/.well-known/jwks.json`、`/actuator/health`、`/actuator/prometheus` 不需要认证，HTTP 端口应只在集群内可达；也可以用 `management.server.port` 把 Actuator 放到单独的端口。
 
 | 方法与路径 | 说明 |
 |---|---|
@@ -155,7 +170,7 @@ SSO 只作用于管理接口；ExtMcp 的 gRPC 端口不做应用层认证（age
 | JSON-RPC 错误不经过响应钩子 | 适配层的错误信息不会被脱敏，适配层自己要保证干净 |
 | stdio 上游 | `header_mutation` 对 stdio 无效，身份断言到不了；适配层请用 Streamable HTTP |
 | 列表缓存 | 网关缓存的是策略执行前的列表页，所以每次 `tools/list` 仍会调用 governor |
-| Windows 启动报 `Unable to establish loopback connection` | JDK 的 NIO 在临时目录建 Unix 域套接字，`TEMP` 路径太长或受限时会失败（与本项目代码无关）。加 `-Djdk.net.unixdomain.tmpdir=C:\短路径` 即可；跑测试时用 `mvn test "-DargLine=-Djdk.net.unixdomain.tmpdir=C:\短路径"` |
+| Windows 启动报 `Unable to establish loopback connection` | JDK 的 NIO 在临时目录建 Unix 域套接字，`TEMP` 路径太长或受限时会失败（与本项目代码无关）。加 `-Djdk.net.unixdomain.tmpdir=C:\短路径` 即可；构建时（ascopes protobuf 插件在 Maven 进程里联网）设 `$env:MAVEN_OPTS = "-Djdk.net.unixdomain.tmpdir=C:\短路径"`，跑测试时再加 `"-DargLine=-Djdk.net.unixdomain.tmpdir=C:\短路径"` |
 | 两套 Jackson | 核心模块（MCP 报文、注册表、审计、Redis）用 Jackson 2；Spring MVC 的管理接口用 Boot 4 默认的 Jackson 3，并配置成相同的 snake_case 输出。两者包名不同，可以共存 |
 
 ## 代码结构

@@ -48,6 +48,8 @@ public final class TestFixtures {
     public final CatalogService catalog;
     public final RecordingAudit audit = new RecordingAudit();
     public final ExtMcpService service;
+    /** Stands in for the tracer: the trace id the audit lines should carry. */
+    public volatile String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
 
     public TestFixtures() throws Exception {
         this(ConfigLoader.load(EXAMPLES.resolve("governor.yaml")));
@@ -62,7 +64,7 @@ public final class TestFixtures {
                 "x-agent-user-assertion");
         this.catalog = new CatalogService(registry, drift, cfg, metrics);
         this.service = new ExtMcpService(cfg, registry, catalog, new CompositePdp(List.of(new RegistryPdp())),
-                approvals, signer, new DlpService(cfg.dlp()), audit, metrics);
+                approvals, signer, new DlpService(cfg.dlp()), audit, metrics, () -> traceId);
     }
 
     public static ObjectNode upstreamList(String target) throws Exception {

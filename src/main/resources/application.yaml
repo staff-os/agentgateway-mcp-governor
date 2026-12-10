@@ -7,12 +7,24 @@ spring:
     banner-mode: "off"
   threads:
     virtual:
-      enabled: true
+      enabled: true                    # Tomcat (admin API); gRPC gets virtual threads in GovernorConfiguration
   grpc:
     server:
       port: 9001                       # agentgateway's mcpGuardrails remote processor connects here
       reflection:
         enabled: false
+      inbound:
+        message:
+          # agentgateway sends whole tools/list and tools/call results and has no size limit of its own.
+          # The gRPC default (4MB) would fail large results with RESOURCE_EXHAUSTED -> failureMode.
+          max-size: 32MB
+      keepalive:
+        permit:
+          # agentgateway's config.backend.h2KeepaliveInterval (off by default) pings idle connections
+          # too; the gRPC defaults (5m, no pings without calls) would answer GOAWAY too_many_pings.
+          time: 10s
+          without-calls: true
+      # mTLS for the ExtMcp port: see examples/governor.yaml (spring.ssl.bundle + ssl.client-auth).
   jackson:                             # admin API JSON, same shape as the audit log and Redis records
     property-naming-strategy: SNAKE_CASE
     default-property-inclusion: non_null
@@ -30,6 +42,11 @@ server:
   port: 9090                           # JWKS, approvals/admin API, actuator
 
 management:
+  tracing:
+    sampling:
+      probability: 1.0                 # parent-based: follows the gateway's sampled flag when it sends one
+  # Spans are exported only when an OTLP endpoint is set, e.g.
+  # MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT=http://otel-collector:4318/v1/traces
   endpoints:
     web:
       exposure:
